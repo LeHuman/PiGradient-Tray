@@ -32,6 +32,9 @@ pub const IDLE_POLL_PRESETS: [u64; 3] = [15, 30, 60];
 
 pub const HTTP_TIMEOUT_SECS: u64 = 5;
 pub const SSE_CONNECT_TIMEOUT_SECS: u64 = 5;
+/// Drop an open SSE stream when no chunk (sample or 25 s server keepalive)
+/// arrives for this long, so a half-open socket cannot leave the flyout stale.
+pub const SSE_IDLE_TIMEOUT_SECS: u64 = 40;
 pub const HISTORY_WINDOW_SECS: i64 = 3600;
 pub const HISTORY_INTERVAL_SECS: i64 = 60;
 pub const HISTORY_STALE_MS: i64 = 30_000;

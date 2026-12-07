@@ -21,7 +21,7 @@ use crate::tray::{TrayAction, TrayController, render_badge_rgba};
 use crate::ui::PiGradientApp;
 
 #[cfg(windows)]
-fn spawn_windows_power_listener(wake_notify: Arc<tokio::sync::Notify>) {
+fn spawn_windows_power_listener(state: Arc<SharedAppState>) {
     use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
     use windows::Win32::UI::WindowsAndMessaging::{
         CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW,
@@ -31,8 +31,8 @@ fn spawn_windows_power_listener(wake_notify: Arc<tokio::sync::Notify>) {
     use windows::core::PCWSTR;
 
     std::thread::spawn(move || unsafe {
-        static WAKE_TX: std::sync::OnceLock<Arc<tokio::sync::Notify>> = std::sync::OnceLock::new();
-        let _ = WAKE_TX.set(wake_notify);
+        static WAKE_TX: std::sync::OnceLock<Arc<SharedAppState>> = std::sync::OnceLock::new();
+        let _ = WAKE_TX.set(state);
 
         unsafe extern "system" fn wnd_proc(
             hwnd: HWND,
@@ -42,9 +42,9 @@ fn spawn_windows_power_listener(wake_notify: Arc<tokio::sync::Notify>) {
         ) -> LRESULT {
             if msg == WM_POWERBROADCAST
                 && wparam.0 as u32 == PBT_APMRESUMEAUTOMATIC
-                && let Some(notify) = WAKE_TX.get()
+                && let Some(state) = WAKE_TX.get()
             {
-                notify.notify_waiters();
+                state.request_stream_reconnect();
             }
             unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
         }
@@ -86,7 +86,7 @@ fn spawn_windows_power_listener(wake_notify: Arc<tokio::sync::Notify>) {
 }
 
 #[cfg(not(windows))]
-fn spawn_windows_power_listener(_wake_notify: Arc<tokio::sync::Notify>) {}
+fn spawn_windows_power_listener(_state: Arc<SharedAppState>) {}
 
 fn main() -> eframe::Result<()> {
     let instance = SingleInstance::new(SINGLE_INSTANCE_ID).expect("single-instance lock creation");
@@ -101,7 +101,7 @@ fn main() -> eframe::Result<()> {
         .expect("tokio runtime build");
 
     let shared_state = SharedAppState::new();
-    let wake_notify = shared_state.wake_notify.clone();
+    let power_state = shared_state.clone();
     let rt_handle = rt.handle().clone();
 
     let app_icon = egui::IconData {
@@ -139,7 +139,7 @@ fn main() -> eframe::Result<()> {
             let tray = TrayController::create(tray_tx, cc.egui_ctx.clone()).ok();
 
             poller::spawn_poller(&rt_handle, shared_state.clone(), cc.egui_ctx.clone());
-            spawn_windows_power_listener(wake_notify);
+            spawn_windows_power_listener(power_state);
 
             Ok(Box::new(PiGradientApp::new(
                 cc,
