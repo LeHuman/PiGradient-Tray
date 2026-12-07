@@ -9,6 +9,10 @@ on:
 
 permissions: write-all
 
+concurrency:
+  group: auto-release
+  cancel-in-progress: false
+
 defaults:
   run:
     shell: bash
@@ -84,6 +88,7 @@ jobs:
       - name: Update CHANGELOG.md
         uses: orhun/git-cliff-action@v4
         with:
+          config: cliff.toml
           args: --tag v${{ env.VERSION }}
         env:
           OUTPUT: CHANGELOG.md
@@ -111,34 +116,17 @@ jobs:
       - name: Build release binary
         run: cargo build --release
 
-      - name: Prepare release artifacts
-        run: |
-          mkdir -p target/release-dist
-          cp target/release/pigradient-tray.exe target/release-dist/pigradient-tray-windows-x86_64.exe
-          (cd target/release-dist && sha256sum pigradient-tray-windows-x86_64.exe > pigradient-tray-windows-x86_64.exe.sha256)
-
+      # Packaging, GitHub Release assets and crates.io publishing are owned by
+      # cd.yml, which runs on the tag pushed below. Doing them here as well
+      # made the second publish fail with "crate version already exists" and
+      # raced cd.yml on the release assets.
       - name: Commit and push release
         run: |
           git add Cargo.toml CHANGELOG.md
           if [ -f Cargo.lock ]; then
             git add Cargo.lock
           fi
-          git commit -m "chore: :bookmark: Release v${{ env.VERSION }}"
+          git commit -m "🔧 chore: release v${{ env.VERSION }}"
           git push origin HEAD:main
           git tag "v${{ env.VERSION }}"
           git push origin "v${{ env.VERSION }}"
-
-      - name: Create GitHub Release & upload Windows binary
-        uses: softprops/action-gh-release@v3
-        with:
-          tag_name: v${{ env.VERSION }}
-          name: "PiGradient Tray v${{ env.VERSION }}"
-          files: |
-            target/release-dist/pigradient-tray-windows-x86_64.exe
-            target/release-dist/pigradient-tray-windows-x86_64.exe.sha256
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      # Publishing is owned by cd.yml, which runs on the tag pushed above.
-      # Keeping it in both places made the second publish fail with
-      # "crate version already exists".

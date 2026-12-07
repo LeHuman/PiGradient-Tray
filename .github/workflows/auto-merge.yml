@@ -40,7 +40,7 @@ jobs:
           else
             git config user.name 'github-actions[bot]'
             git config user.email 'github-actions[bot]@users.noreply.github.com'
-            git commit -am "fix: :zap: Apply clippy and rustfmt autofixes"
+            git commit -am "⚡ fix: apply clippy and rustfmt autofixes"
             git push
             echo "pushed=true" >> "$GITHUB_OUTPUT"
           fi
