@@ -117,9 +117,8 @@ jobs:
         run: cargo build --release
 
       # Packaging, GitHub Release assets and crates.io publishing are owned by
-      # cd.yml, which runs on the tag pushed below. Doing them here as well
-      # made the second publish fail with "crate version already exists" and
-      # raced cd.yml on the release assets.
+      # cd.yml. Pushes made with the default GITHUB_TOKEN do not trigger other
+      # workflows, so dispatch CD explicitly after the tag exists.
       - name: Commit and push release
         run: |
           git add Cargo.toml CHANGELOG.md
@@ -130,3 +129,15 @@ jobs:
           git push origin HEAD:main
           git tag "v${{ env.VERSION }}"
           git push origin "v${{ env.VERSION }}"
+
+      - name: Dispatch CD for the new tag
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          for attempt in 1 2 3 4 5; do
+            if gh workflow run cd.yml --ref "v${{ env.VERSION }}"; then
+              exit 0
+            fi
+            sleep 5
+          done
+          exit 1
