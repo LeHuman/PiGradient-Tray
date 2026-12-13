@@ -25,6 +25,22 @@ pub const POWER_LISTENER_CLASS_NAME: &str = "PiGradientPowerListener\0";
 
 pub const DEFAULT_TEMP_UNIT: &str = "f";
 pub const DEFAULT_TRAY_ICON_STYLE: &str = "ring";
+/// Which reading drives the tray badge: worst of the tracked metrics by
+/// default, so a green AQI cannot hide an elevated VOC or CO2 reading.
+pub const DEFAULT_TRAY_METRIC: &str = "worst";
+
+/// Selectable badge metrics, in menu order. "worst" tracks the air-quality
+/// lanes only; comfort lanes are informational and never paint the badge red.
+pub const TRAY_METRICS: [(&str, &str); 8] = [
+    ("worst", "Worst (AQI, VOC, CO2)"),
+    ("aqi", "AQI"),
+    ("pm25", "PM2.5 (µg/m³)"),
+    ("co2", "CO2 (ppm)"),
+    ("voc", "VOC index"),
+    ("nox", "NOx index"),
+    ("temp", "Temperature"),
+    ("humidity", "Humidity"),
+];
 pub const DEFAULT_IDLE_POLL_SECONDS: u64 = 30;
 pub const MIN_IDLE_POLL_SECONDS: u64 = 15;
 pub const MAX_IDLE_POLL_SECONDS: u64 = 120;

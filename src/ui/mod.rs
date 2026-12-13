@@ -451,6 +451,7 @@ impl PiGradientApp {
                     pin_flyout: current.pin_flyout,
                     launch_at_startup: self.settings_form.launch_at_startup,
                     tray_icon_style: self.settings_form.tray_icon_style.clone(),
+                    tray_metric: self.settings_form.tray_metric.clone(),
                     ui_sounds: self.settings_form.ui_sounds,
                 };
                 match self.persist_and_apply_settings(next) {

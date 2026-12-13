@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use crate::constants::{
     CONFIG_DIR_NAME, CONFIG_FILE_NAME, DEFAULT_IDLE_POLL_SECONDS, DEFAULT_TEMP_UNIT,
-    DEFAULT_TRAY_ICON_STYLE,
+    DEFAULT_TRAY_ICON_STYLE, DEFAULT_TRAY_METRIC,
 };
 
 fn default_temp_unit() -> String {
@@ -13,6 +13,10 @@ fn default_temp_unit() -> String {
 
 fn default_tray_icon_style() -> String {
     DEFAULT_TRAY_ICON_STYLE.to_string()
+}
+
+fn default_tray_metric() -> String {
+    DEFAULT_TRAY_METRIC.to_string()
 }
 
 fn default_idle_poll() -> u64 {
@@ -38,6 +42,9 @@ pub struct AppSettings {
     pub launch_at_startup: bool,
     #[serde(default = "default_tray_icon_style")]
     pub tray_icon_style: String, // "ring" | "aqi"
+    /// Which reading the badge shows: "worst" | "aqi" | "co2" | "voc".
+    #[serde(default = "default_tray_metric")]
+    pub tray_metric: String,
     /// Subtle synthesized ticks for flyout and control interactions.
     #[serde(default = "default_true")]
     pub ui_sounds: bool,
@@ -52,6 +59,7 @@ impl Default for AppSettings {
             pin_flyout: false,
             launch_at_startup: false,
             tray_icon_style: default_tray_icon_style(),
+            tray_metric: default_tray_metric(),
             ui_sounds: true,
         }
     }

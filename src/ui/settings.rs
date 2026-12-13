@@ -6,9 +6,9 @@ use eframe::egui::{
 use crate::config::AppSettings;
 use crate::constants::{
     ACCENT_FOCUS_CO2, ACCENT_PRIMARY, APP_NAME, APP_VERSION, DEFAULT_IDLE_POLL_SECONDS,
-    DEFAULT_TEMP_UNIT, DEFAULT_TRAY_ICON_STYLE, ERROR_RED, FLYOUT_WIDTH, IDLE_POLL_PRESETS,
-    REPO_URL, SHEET_RADIUS, SURFACE_CARD, SURFACE_HEADER, SURFACE_TILE, TEXT_MUTED, TEXT_PRIMARY,
-    TEXT_SECONDARY,
+    DEFAULT_TEMP_UNIT, DEFAULT_TRAY_ICON_STYLE, DEFAULT_TRAY_METRIC, ERROR_RED, FLYOUT_WIDTH,
+    IDLE_POLL_PRESETS, REPO_URL, SHEET_RADIUS, SURFACE_CARD, SURFACE_HEADER, SURFACE_TILE,
+    TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY, TRAY_METRICS,
 };
 use crate::sound::UiSound;
 use crate::theme::{active_tint_bg, border_input, border_subtle, hover_overlay};
@@ -141,6 +141,7 @@ pub(crate) struct SettingsFormState {
     pub temp_unit: String,
     pub idle_poll_seconds: u64,
     pub tray_icon_style: String,
+    pub tray_metric: String,
     pub launch_at_startup: bool,
     pub ui_sounds: bool,
     pub error: Option<String>,
@@ -164,6 +165,11 @@ impl From<&AppSettings> for SettingsFormState {
                 "aqi".to_string()
             } else {
                 DEFAULT_TRAY_ICON_STYLE.to_string()
+            },
+            tray_metric: if TRAY_METRICS.iter().any(|(id, _)| *id == s.tray_metric) {
+                s.tray_metric.clone()
+            } else {
+                DEFAULT_TRAY_METRIC.to_string()
             },
             launch_at_startup: s.launch_at_startup,
             ui_sounds: s.ui_sounds,
@@ -422,6 +428,51 @@ impl PiGradientApp {
                                             }
                                         });
                                     });
+                            });
+                        });
+
+                        ui.horizontal(|ui| {
+                            ui.set_width(FLYOUT_WIDTH - 46.0);
+                            ui.label(RichText::new("Badge Metric").size(12.0).color(TEXT_PRIMARY));
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                let prev = ui.visuals().clone();
+                                {
+                                    let v = ui.visuals_mut();
+                                    v.widgets.inactive.weak_bg_fill = SURFACE_CARD;
+                                    v.widgets.inactive.bg_fill = SURFACE_CARD;
+                                    v.widgets.inactive.bg_stroke =
+                                        Stroke::new(1.0, border_subtle());
+                                    v.widgets.inactive.fg_stroke = Stroke::new(1.0, TEXT_PRIMARY);
+                                    v.widgets.hovered.weak_bg_fill =
+                                        SURFACE_CARD.blend(hover_overlay());
+                                    v.widgets.hovered.bg_fill = SURFACE_CARD.blend(hover_overlay());
+                                    v.widgets.hovered.fg_stroke = Stroke::new(1.0, Color32::WHITE);
+                                    v.widgets.open.weak_bg_fill = SURFACE_CARD;
+                                    v.widgets.open.bg_fill = SURFACE_CARD;
+                                    v.selection.bg_fill = ACCENT_PRIMARY;
+                                    v.selection.stroke = Stroke::new(1.0, Color32::WHITE);
+                                    v.interact_cursor = Some(egui::CursorIcon::PointingHand);
+                                }
+                                let selected = TRAY_METRICS
+                                    .iter()
+                                    .find(|(id, _)| *id == self.settings_form.tray_metric)
+                                    .map(|(_, label)| *label)
+                                    .unwrap_or("Worst");
+                                egui::ComboBox::from_id_salt("tray_metric_select")
+                                    .width(150.0)
+                                    .selected_text(
+                                        RichText::new(selected).size(12.0).color(Color32::WHITE),
+                                    )
+                                    .show_ui(ui, |ui| {
+                                        for (id, label) in TRAY_METRICS {
+                                            ui.selectable_value(
+                                                &mut self.settings_form.tray_metric,
+                                                id.to_string(),
+                                                label,
+                                            );
+                                        }
+                                    });
+                                *ui.visuals_mut() = prev;
                             });
                         });
 
