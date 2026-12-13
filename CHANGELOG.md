@@ -2,6 +2,26 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.1.3] - 2026-12-13
+
+### 🚀 Features
+
+- Let the tray badge track any air metric
+
+### 🐛 Bug Fixes
+
+- Keep the tray honest across disconnects
+
+### 📦 Dependencies
+
+- *(deps)* Bump serde_json from 1.0.154 to 1.0.157
+
+### ⚙️ Miscellaneous Tasks
+
+- Add a git-cliff changelog config
+- Make CD the only release owner
+- Dispatch CD after an auto release
+
 ## [0.1.2] - 2026-11-20
 
 ### 🚀 Features
