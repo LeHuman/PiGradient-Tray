@@ -2,6 +2,18 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.1.4] - 2026-12-20
+
+### 🐛 Bug Fixes
+
+- Keep flyout scaled after rdp
+- Bump url to 2.5.9
+
+### 📦 Dependencies
+
+- *(deps)* Bump tokio from 1.54.1 to 1.54.2
+- *(deps)* Bump serde from 1.0.229 to 1.0.230
+
 ## [0.1.3] - 2026-12-13
 
 ### 🚀 Features
