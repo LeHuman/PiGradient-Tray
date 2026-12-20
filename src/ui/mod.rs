@@ -43,6 +43,12 @@ enum RevealPhase {
     Shown,
 }
 
+/// Zoom that makes `zoom * native` equal the monitor's real scale. Clamped so
+/// a bogus native value cannot collapse the UI.
+fn compensated_zoom(target: f32, native: f32) -> f32 {
+    (target / native.max(0.25)).max(0.25)
+}
+
 /// Round a logical height up to a whole physical pixel. Fractional inner sizes
 /// truncate when DPI scaling converts them, which clips the card's bottom edge.
 fn quantize_height(ctx: &egui::Context, height: f32) -> f32 {
@@ -93,6 +99,9 @@ pub struct PiGradientApp {
     /// Frames spent waiting for a cloaked resize to land, so an OS-clamped size
     /// cannot keep the flyout cloaked forever.
     settle_frames: u8,
+    /// Consecutive shown frames whose native size no longer matches the canvas
+    /// (a late `WM_DPICHANGED`); two in a row re-enter the settle path.
+    size_mismatch_frames: u8,
     /// Content-fit cap for the anchor monitor's work area.
     max_height: f32,
     /// Card heights measured last session, used to size the next canvas before
@@ -119,6 +128,12 @@ pub struct PiGradientApp {
     painted_once: bool,
     /// Logical position to reveal at, consumed on the next tick.
     pending_reveal: Option<egui::Pos2>,
+    /// Reveal request parked until a corrected zoom takes effect.
+    pending_show: Option<Option<tray_icon::Rect>>,
+    /// Set when the scale was corrected, so the parked frame is not reused.
+    force_settle: bool,
+    /// A visible flyout must re-enter the settle path after a scale fix.
+    resync_pending: bool,
 }
 
 impl PiGradientApp {
@@ -146,6 +161,7 @@ impl PiGradientApp {
             card_height: FLYOUT_INITIAL_HEIGHT,
             canvas_height: FLYOUT_INITIAL_HEIGHT,
             settle_frames: 0,
+            size_mismatch_frames: 0,
             max_height: 1_000.0,
             dashboard_card_h: 0.0,
             settings_card_h: 0.0,
@@ -159,6 +175,9 @@ impl PiGradientApp {
             parked: false,
             painted_once: false,
             pending_reveal: None,
+            pending_show: None,
+            force_settle: false,
+            resync_pending: false,
         }
     }
 
@@ -172,6 +191,31 @@ impl PiGradientApp {
             ));
         }
         crate::cursor_position().map(|(x, y)| (x as f32, y as f32))
+    }
+
+    /// Target DPI scale from the monitor under the tray anchor. Winit only
+    /// refreshes its cached scale when the window receives `WM_DPICHANGED`,
+    /// which a parked, DWM-cloaked flyout never gets, so the monitor API is
+    /// the source of truth.
+    fn target_scale(&self) -> Option<f32> {
+        self.anchor_point()
+            .and_then(|(x, y)| monitor_dpi_scale_at(x, y))
+    }
+
+    /// Mid-pass fallback for a scale change discovered after the raw-input
+    /// hook ran (the first click on a monitor with a different scale). Returns
+    /// true when the caller must defer to the next pass.
+    fn sync_scale(&mut self, ctx: &egui::Context) -> bool {
+        let Some(target) = self.target_scale() else {
+            return false;
+        };
+        if (target - ctx.pixels_per_point()).abs() <= 0.001 {
+            return false;
+        }
+        ctx.set_pixels_per_point(target);
+        self.force_settle = true;
+        self.resync_pending = true;
+        true
     }
 
     /// Refreshes the content-fit cap from the monitor this flyout opens on.
@@ -237,6 +281,15 @@ impl PiGradientApp {
             self.last_tray_rect = Some(r);
         }
 
+        // A scale correction only takes effect at the start of the next pass,
+        // so requeue the reveal instead of sizing the window with the old
+        // pixels-per-point.
+        if self.sync_scale(ctx) {
+            self.pending_show = Some(rect_opt);
+            ctx.request_repaint();
+            return;
+        }
+
         if self.reveal_phase == RevealPhase::Shown {
             ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
             self.shown_at = Some(Instant::now());
@@ -292,6 +345,7 @@ impl PiGradientApp {
             && !unmeasured
             && same_scale
             && self.painted_once
+            && !self.force_settle
             && (target - previous_height).abs() <= f32::EPSILON;
         if fast {
             self.pending_reveal = Some(pos);
@@ -735,6 +789,31 @@ impl eframe::App for PiGradientApp {
         [0.0, 0.0, 0.0, 0.0]
     }
 
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        // Winit's cached scale is stale whenever the parked window missed
+        // `WM_DPICHANGED` (RDP start/end, resolution change). egui composes
+        // `zoom * native`, so correct the zoom here: it is applied by
+        // `begin_pass`, before this pass computes its pixels-per-point or
+        // converts viewport commands. Compensating later would leave one pass
+        // at the wrong size and could double the scale.
+        let Some(target) = self.target_scale() else {
+            return;
+        };
+        let native = raw_input
+            .viewports
+            .get(&raw_input.viewport_id)
+            .and_then(|viewport| viewport.native_pixels_per_point)
+            .unwrap_or(1.0)
+            .max(0.25);
+        let effective = ctx.zoom_factor() * native;
+        if (effective - target).abs() <= 0.001 {
+            return;
+        }
+        ctx.set_zoom_factor(compensated_zoom(target, native));
+        self.force_settle = true;
+        self.resync_pending = true;
+    }
+
     fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         // Runs even while the flyout is hidden, so the window is clean before
         // it is ever shown.
@@ -747,6 +826,30 @@ impl eframe::App for PiGradientApp {
         // caret. The Win32 foreground window is authoritative.
         if let Some(has_foreground) = crate::flyout_has_foreground(frame) {
             ctx.input_mut(|input| input.focused = has_foreground);
+        }
+
+        // Re-run a reveal that was deferred for a scale correction.
+        if let Some(rect) = self.pending_show.take() {
+            self.show_flyout(ctx, rect);
+        }
+
+        // Mid-pass scale correction: the new pixels-per-point only applies at
+        // the start of the next pass, so defer this one.
+        if self.sync_scale(ctx) {
+            ctx.request_repaint();
+            return;
+        }
+
+        if self.resync_pending {
+            self.resync_pending = false;
+            if self.visible && self.reveal_phase == RevealPhase::Shown {
+                // Winit resized the window when its native scale caught up.
+                // Resize it back while cloaked so no stale frame is shown.
+                crate::set_window_cloaked(frame, true);
+                self.reveal_phase = RevealPhase::Settling;
+                self.settle_frames = 0;
+                ctx.request_repaint();
+            }
         }
 
         if self.reveal_phase == RevealPhase::RevealNow {
@@ -762,17 +865,40 @@ impl eframe::App for PiGradientApp {
             }
             self.parked = false;
             self.reveal_phase = RevealPhase::Shown;
+            self.force_settle = false;
             self.shown_at = Some(Instant::now());
             self.seen_focused_while_shown = false;
         }
 
         if self.reveal_phase == RevealPhase::ReadyToUncloak {
-            crate::set_window_cloaked(frame, false);
-            crate::focus_flyout_window(frame);
-            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
-            self.shown_at = Some(Instant::now());
-            self.seen_focused_while_shown = false;
-            self.reveal_phase = RevealPhase::Shown;
+            // A late `WM_DPICHANGED` can resize the window after the settle
+            // loop saw it land. Re-check before showing anything.
+            let want_h = (self.canvas_height * ctx.pixels_per_point()).round();
+            let landed = crate::flyout_client_size(frame)
+                .map(|(_, h)| (h as f32 - want_h).abs() <= 2.0)
+                .unwrap_or(true);
+            if !landed {
+                self.reveal_phase = RevealPhase::Settling;
+                self.settle_frames = 0;
+                ctx.request_repaint();
+            } else {
+                // Position and size in one call, then uncloak: the frame that
+                // becomes visible is laid out for exactly this window.
+                let pos = self.current_flyout_pos(ctx, self.canvas_height);
+                let ppp = ctx.pixels_per_point();
+                crate::reveal_flyout_at(
+                    frame,
+                    pos.x * ppp,
+                    pos.y * ppp,
+                    FLYOUT_OUTER_WIDTH * ppp,
+                    self.canvas_height * ppp,
+                );
+                ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                self.shown_at = Some(Instant::now());
+                self.seen_focused_while_shown = false;
+                self.reveal_phase = RevealPhase::Shown;
+                self.force_settle = false;
+            }
         }
 
         // Keep tray visuals updated even while the flyout window stays hidden
@@ -1071,9 +1197,16 @@ impl eframe::App for PiGradientApp {
             // Uncloak only once the window really has the canvas size: the
             // frame that is revealed must be laid out for the window it lands
             // in. The counter is the escape hatch for an OS-adjusted size.
-            let landed = ctx
-                .input(|i| i.viewport().inner_rect.map(|r| r.height()))
-                .is_some_and(|h| (h - self.canvas_height).abs() <= 1.0);
+            // The native client area is authoritative here: egui's inner_rect
+            // was measured with the scale from before a correction.
+            let want_px = (self.canvas_height * ctx.pixels_per_point()).round();
+            let native_client = crate::flyout_client_size(frame);
+            let landed = native_client
+                .map(|(_, h)| (h as f32 - want_px).abs() <= 2.0)
+                .unwrap_or_else(|| {
+                    ctx.input(|i| i.viewport().inner_rect.map(|r| r.height()))
+                        .is_some_and(|h| (h - self.canvas_height).abs() <= 1.0)
+                });
             self.settle_frames += 1;
             if landed || self.settle_frames > 4 {
                 let pos = self.current_flyout_pos(&ctx, self.canvas_height);
@@ -1082,8 +1215,36 @@ impl eframe::App for PiGradientApp {
                 self.reveal_phase = RevealPhase::ReadyToUncloak;
                 ctx.request_repaint();
             } else {
+                // The previous command may have been converted with a scale
+                // that is no longer current; re-issue it while cloaked.
+                ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(Vec2::new(
+                    FLYOUT_OUTER_WIDTH,
+                    self.canvas_height,
+                )));
                 ctx.request_repaint();
                 return;
+            }
+        }
+
+        // A late DPI message can resize a shown flyout. Two mismatched frames
+        // in a row mean the window is genuinely wrong: cloak and settle again
+        // rather than displaying a clipped or tiny card.
+        if self.reveal_phase == RevealPhase::Shown {
+            let want_h = (self.canvas_height * ctx.pixels_per_point()).round();
+            let matches = crate::flyout_client_size(frame)
+                .map(|(_, h)| (h as f32 - want_h).abs() <= 2.0)
+                .unwrap_or(true);
+            if matches {
+                self.size_mismatch_frames = 0;
+            } else {
+                self.size_mismatch_frames += 1;
+                if self.size_mismatch_frames >= 2 {
+                    self.size_mismatch_frames = 0;
+                    crate::set_window_cloaked(frame, true);
+                    self.reveal_phase = RevealPhase::Settling;
+                    self.settle_frames = 0;
+                    ctx.request_repaint();
+                }
             }
         }
 
@@ -1270,5 +1431,17 @@ mod tests {
         assert_eq!(format_device_meta("I-9PSL", ""), "I-9PSL · ONE Indoor");
         assert_eq!(format_device_meta("", "3.7.1"), "FW 3.7.1");
         assert_eq!(format_device_meta("", ""), "Read-only companion");
+    }
+
+    #[test]
+    fn compensates_a_stale_native_scale_with_zoom() {
+        // Parked window missed WM_DPICHANGED: native 1.0, monitor 1.5.
+        assert!((compensated_zoom(1.5, 1.0) - 1.5).abs() < 1e-6);
+        // Native caught up: no zoom needed.
+        assert!((compensated_zoom(1.5, 1.5) - 1.0).abs() < 1e-6);
+        // Monitor scale dropped after an RDP session.
+        assert!((compensated_zoom(1.0, 1.5) - (1.0 / 1.5)).abs() < 1e-6);
+        // A bogus native value cannot collapse the UI.
+        assert_eq!(compensated_zoom(0.1, 4.0), 0.25);
     }
 }

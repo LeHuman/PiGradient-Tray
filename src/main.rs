@@ -485,6 +485,25 @@ pub(crate) fn flyout_has_foreground(_frame: &eframe::Frame) -> Option<bool> {
     None
 }
 
+/// Native client size of the flyout window. Egui's `inner_rect` is measured
+/// with the scale from before a DPI correction, so it cannot confirm that a
+/// cloaked resize has landed.
+#[cfg(windows)]
+pub(crate) fn flyout_client_size(frame: &eframe::Frame) -> Option<(i32, i32)> {
+    use windows::Win32::Foundation::RECT;
+    use windows::Win32::UI::WindowsAndMessaging::GetClientRect;
+
+    let hwnd = hwnd_from_frame(frame)?;
+    let mut rect = RECT::default();
+    unsafe { GetClientRect(hwnd, &mut rect) }.ok()?;
+    Some((rect.right - rect.left, rect.bottom - rect.top))
+}
+
+#[cfg(not(windows))]
+pub(crate) fn flyout_client_size(_frame: &eframe::Frame) -> Option<(i32, i32)> {
+    None
+}
+
 /// Moves the parked flyout to its final physical position and uncloaks it in a
 /// single tick, reusing the frame it already painted while hidden.
 ///
