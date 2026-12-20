@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.1.5] - 2026-12-20
+
+### 📦 Dependencies
+
+- *(deps)* Bump chrono from 0.4.45 to 0.4.46
+
 ## [0.1.4] - 2026-12-20
 
 ### 🐛 Bug Fixes
